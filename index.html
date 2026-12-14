@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BDD 套件實驗室 BDD Package Lab</title>
+<style>
+:root{--bg:#0f1420;--card:#1a2233;--ink:#e8edf7;--mut:#9fb0c9;--acc:#ffb454;--acc2:#57c7ff;--ok:#5ee08a;--bad:#ff7a7a;--line:#2c3a55}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 6px;max-width:1080px;margin:auto}h1{margin:0;font-size:1.55rem}h1 span{color:var(--acc)}
+.sub{color:var(--mut);margin:.3em 0}main{max-width:1080px;margin:auto;padding:12px 16px 40px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+label{display:block;font-size:.85rem;color:var(--mut);margin:10px 0 4px}
+input,select,textarea{width:100%;padding:10px;border-radius:9px;border:1px solid var(--line);background:#0d1322;color:var(--ink);font-size:1rem;font-family:ui-monospace,monospace}
+button{background:var(--acc);color:#231600;border:0;border-radius:9px;padding:10px 16px;font-weight:700;cursor:pointer;margin:8px 6px 0 0}
+button.ghost{background:#263350;color:var(--ink)}button:active{transform:translateY(1px)}
+.grid{display:grid;grid-template-columns:1fr;gap:14px}@media(min-width:820px){.grid{grid-template-columns:1fr 1fr}}
+.stats{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.stat{background:#0d1322;border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:.9rem}.stat b{color:var(--acc2);font-size:1.1rem}
+canvas{width:100%;height:auto;background:#0d1322;border-radius:10px;border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;font-size:.88rem;font-family:ui-monospace,monospace}th,td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left}
+.scroll{overflow:auto;max-height:320px}.mono{font-family:ui-monospace,monospace;word-break:break-all}
+.ok{color:var(--ok);font-weight:700}.bad{color:var(--bad);font-weight:700}.mut{color:var(--mut);font-size:.9rem}
+footer{max-width:1080px;margin:auto;padding:0 16px 30px;color:var(--mut);font-size:.85rem}
+</style>
+</head>
+<body>
+<header>
+<h1>🌳 BDD 套件實驗室 <span>BDD Package Lab</span></h1>
+<p class="sub">真正的 Reduced Ordered BDD：unique table（唯一表）去重、化簡規則 low＝high 時消除節點、memoized <span class="mono">apply</span>、等價檢查、變數順序 sifting 重排。不是圖片，是可運作的套件核心。</p>
+</header>
+<main>
+<section class="card">
+<label for="preset">預設函數 Preset</label>
+<select id="preset">
+<option value="pairs">配對函數 (a∧b)∨(c∧d)∨(e∧f) — 順序敏感經典例</option>
+<option value="majority">多數決 majority(a,b,c)</option>
+<option value="mux">多工器 mux(s,a,b)</option>
+<option value="parity">奇偶校驗 parity(a,b,c,d)</option>
+<option value="adder">全加器進位 carry(a,b,cin)</option>
+<option value="custom">自訂（在下方輸入）</option>
+</select>
+<label for="exprA">函數 A（變數 a–h；運算子 ! &amp; | ^ -&gt; &lt;-&gt;，括號）</label>
+<input id="exprA" value="(a &amp; b) | (c &amp; d) | (e &amp; f)">
+<label for="exprB">函數 B（等價檢查用）</label>
+<input id="exprB" value="(b &amp; a) | (d &amp; c) | (f &amp; e)">
+<label for="order">變數順序 Variable order（由上而下，逗號分隔）</label>
+<input id="order" value="a,c,e,b,d,f">
+<div>
+<button id="build">建立 BDD</button>
+<button id="sift" class="ghost">Sifting 重排最佳化</button>
+<button id="shuffle" class="ghost">隨機順序</button>
+</div>
+<p id="msg" class="mut" role="status"></p>
+<div class="stats" id="stats"></div>
+</section>
+
+<div class="grid">
+<section class="card"><h2>BDD 圖（A）</h2>
+<canvas id="cv" width="640" height="520"></canvas>
+<p class="mut">實線＝high（變數＝1），虛線＝low（變數＝0）。相同子函數只存在一個節點（unique table），所以圖是 DAG 不是樹。</p>
+</section>
+<section class="card"><h2>Unique Table 與節點</h2>
+<div class="scroll"><table id="nodes"><thead><tr><th>id</th><th>var</th><th>low</th><th>high</th></tr></thead><tbody></tbody></table></div>
+<h2>真值表（A）</h2>
+<div class="scroll"><table id="tt"><thead></thead><tbody></tbody></table></div>
+</section>
+</div>
+
+<section class="card"><h2>怎麼讀結果</h2>
+<p class="mut">ROBDD 在固定變數順序下是<b>正規形（canonical）</b>：兩個函數等價 ⇔ 根節點 id 相同，所以等價檢查是 O(1) 比對 id。代價是節點數對順序極度敏感——配對函數用 a,c,e,b,d,f（拆散配對）會爆增，用 a,b,c,d,e,f 則線性。Sifting 逐一把每個變數移到所有位置、保留節點最少者，是實務 BDD 套件（如 CUDD）的標準重排啟發法；它找的是局部最佳，不保證全域最佳（最佳順序是 NP-hard）。滿足賦值數 satCount 以 DP 計數並補上被跳過變數的 2<sup>k</sup> 倍。</p>
+</section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途，示範 BDD 演算法原理；教學實作未做垃圾回收、引用計數與 complement edges，效能與工業級套件（CUDD、BuDDy）不同，勿用於正式驗證流程。所有計算皆在本機瀏覽器完成。</footer>
+
+<script>
+"use strict";
+/* ---------- Boolean expression parser ---------- */
+function tokenize(s){
+  const t=[];let i=0;
+  while(i<s.length){
+    const c=s[i];
+    if(/\s/.test(c)){i++;continue;}
+    if(s.startsWith("<->",i)){t.push({k:"<->"});i+=3;continue;}
+    if(s.startsWith("->",i)){t.push({k:"->"});i+=2;continue;}
+    if(s.startsWith("&&",i)){t.push({k:"&"});i+=2;continue;}
+    if(s.startsWith("||",i)){t.push({k:"|"});i+=2;continue;}
+    if("!~&|^()".includes(c)){t.push({k:c==="~"?"!":c});i++;continue;}
+    if(/[A-Za-z_]/.test(c)){let j=i;while(j<s.length&&/[A-Za-z0-9_]/.test(s[j]))j++;
+      const w=s.slice(i,j);
+      if(w==="true")t.push({k:"const",v:1});else if(w==="false")t.push({k:"const",v:0});
+      else t.push({k:"var",v:w});
+      i=j;continue;}
+    if(c==="0"||c==="1"){t.push({k:"const",v:+c});i++;continue;}
+    throw new Error("無法辨識的字元："+c);
+  }
+  t.push({k:"eof"});return t;
+}
+function parseExpr(s){
+  const t=tokenize(s);let p=0;
+  const peek=()=>t[p],eat=k=>{if(t[p].k!==k)throw new Error("預期 "+k+"，得到 "+t[p].k);p++;};
+  function iff(){let a=impl();while(peek().k==="<->"){p++;a={op:"<->",a,b:impl()};}return a;}
+  function impl(){const a=or();if(peek().k==="->"){p++;return{op:"->",a,b:impl()};}return a;}
+  function or(){let a=xor();while(peek().k==="|"){p++;a={op:"|",a,b:xor()};}return a;}
+  function xor(){let a=and();while(peek().k==="^"){p++;a={op:"^",a,b:and()};}return a;}
+  function and(){let a=un();while(peek().k==="&"){p++;a={op:"&",a,b:un()};}return a;}
+  function un(){if(peek().k==="!"){p++;return{op:"!",a:un()};}return atom();}
+  function atom(){
+    const tk=peek();
+    if(tk.k==="("){p++;const e=iff();eat(")");return e;}
+    if(tk.k==="var"){p++;return{op:"var",name:tk.v};}
+    if(tk.k==="const"){p++;return{op:"const",v:tk.v};}
+    throw new Error("運算式不完整或格式錯誤");
+  }
+  const e=iff();if(peek().k!=="eof")throw new Error("運算式尾端有多餘內容");
+  return e;
+}
+function varsOf(ast,set){set=set||new Set();
+  if(ast.op==="var")set.add(ast.name);
+  if(ast.a)varsOf(ast.a,set);if(ast.b)varsOf(ast.b,set);
+  return set;}
+function evalAst(ast,env){
+  switch(ast.op){
+    case "const":return ast.v;
+    case "var":return env[ast.name]?1:0;
+    case "!":return evalAst(ast.a,env)?0:1;
+    case "&":return evalAst(ast.a,env)&evalAst(ast.b,env);
+    case "|":return evalAst(ast.a,env)|evalAst(ast.b,env);
+    case "^":return evalAst(ast.a,env)^evalAst(ast.b,env);
+    case "->":return (!evalAst(ast.a,env)||evalAst(ast.b,env))?1:0;
+    case "<->":return evalAst(ast.a,env)===evalAst(ast.b,env)?1:0;
+  }
+  throw new Error("bad op");
+}
+
+/* ---------- ROBDD manager ---------- */
+class BDD{
+  constructor(order){
+    this.order=order.slice();               // order[level] = variable name
+    this.level={};order.forEach((v,i)=>this.level[v]=i);
+    this.nodes=[{var:null,low:0,high:0},{var:null,low:1,high:1}]; // 0=false,1=true
+    this.unique=new Map();                  // "var,low,high" -> id
+    this.applyMemo=new Map();this.notMemo=new Map();
+    this.applyCalls=0;this.memoHits=0;
+  }
+  mk(v,low,high){
+    if(low===high)return low;               // reduction rule
+    const key=v+","+low+","+high;
+    let id=this.unique.get(key);
+    if(id===undefined){id=this.nodes.length;this.nodes.push({var:v,low,high});this.unique.set(key,id);}
+    return id;
+  }
+  varNode(name){return this.mk(name,0,1);}
+  topVar(a,b){ // earlier (smaller level) of the two roots' variables
+    const la=a<=1?Infinity:this.level[this.nodes[a].var];
+    const lb=b<=1?Infinity:this.level[this.nodes[b].var];
+    return la<=lb?(a<=1?null:this.nodes[a].var):this.nodes[b].var;
+  }
+  cofactor(id,v,val){
+    if(id<=1||this.nodes[id].var!==v)return id;
+    return val?this.nodes[id].high:this.nodes[id].low;
+  }
+  apply(op,a,b){
+    this.applyCalls++;
+    if(a<=1&&b<=1)return applyOp(op,a,b);
+    const key=op+","+a+","+b;
+    const hit=this.applyMemo.get(key);
+    if(hit!==undefined){this.memoHits++;return hit;}
+    const v=this.topVar(a,b);
+    const lo=this.apply(op,this.cofactor(a,v,0),this.cofactor(b,v,0));
+    const hi=this.apply(op,this.cofactor(a,v,1),this.cofactor(b,v,1));
+    const r=this.mk(v,lo,hi);
+    this.applyMemo.set(key,r);return r;
+  }
+  not(a){
+    if(a<=1)return 1-a;
+    let r=this.notMemo.get(a);
+    if(r===undefined){const n=this.nodes[a];r=this.mk(n.var,this.not(n.low),this.not(n.high));this.notMemo.set(a,r);}
+    return r;
+  }
+  ite(f,g,h){return this.apply("|",this.apply("&",f,g),this.apply("&",this.not(f),h));}
+  build(ast){
+    switch(ast.op){
+      case "const":return ast.v;
+      case "var":return this.varNode(ast.name);
+      case "!":return this.not(this.build(ast.a));
+      case "->":return this.apply("|",this.not(this.build(ast.a)),this.build(ast.b));
+      case "<->":return this.not(this.apply("^",this.build(ast.a),this.build(ast.b)));
+      default:return this.apply(ast.op,this.build(ast.a),this.build(ast.b));
+    }
+  }
+  reachable(root){
+    const seen=new Set(),stack=[root];
+    while(stack.length){const id=stack.pop();if(seen.has(id))continue;seen.add(id);
+      if(id>1){stack.push(this.nodes[id].low,this.nodes[id].high);}}
+    return seen;
+  }
+  nodeCount(root){ // non-terminal reachable nodes
+    let n=0;this.reachable(root).forEach(id=>{if(id>1)n++;});return n;
+  }
+  evaluate(root,env){
+    let id=root;
+    while(id>1){const n=this.nodes[id];id=env[n.var]?n.high:n.low;}
+    return id;
+  }
+  restrict(root,name,val){
+    const memo=new Map();
+    const rec=id=>{
+      if(id<=1)return id;
+      if(memo.has(id))return memo.get(id);
+      const n=this.nodes[id];let r;
+      if(n.var===name)r=rec(val?n.high:n.low);
+      else r=this.mk(n.var,rec(n.low),rec(n.high));
+      memo.set(id,r);return r;
+    };
+    return rec(root);
+  }
+  exists(root,name){return this.apply("|",this.restrict(root,name,0),this.restrict(root,name,1));}
+  forall(root,name){return this.apply("&",this.restrict(root,name,0),this.restrict(root,name,1));}
+  satCount(root){ // assignments over all vars in order
+    const memo=new Map();
+    const rec=(id,level)=>{
+      if(id===0)return 0;
+      if(id===1)return Math.pow(2,this.order.length-level);
+      const key=id+","+level;
+      if(memo.has(key))return memo.get(key);
+      const n=this.nodes[id],lv=this.level[n.var];
+      const r=Math.pow(2,lv-level)*(rec(n.low,lv+1)+rec(n.high,lv+1));
+      memo.set(key,r);return r;
+    };
+    return rec(root,0);
+  }
+  oneSat(root){ // one satisfying assignment (partial ok) or null
+    if(root===0)return null;
+    const env={};let id=root;
+    while(id>1){const n=this.nodes[id];
+      if(n.low!==0){env[n.var]=0;id=n.low;}else{env[n.var]=1;id=n.high;}}
+    this.order.forEach(v=>{if(!(v in env))env[v]=0;});
+    return env;
+  }
+  counterexample(a,b){ // assignment where a != b, or null if equivalent
+    return this.oneSat(this.apply("^",a,b));
+  }
+}
+function applyOp(op,a,b){
+  switch(op){case "&":return a&b;case "|":return a|b;case "^":return a^b;}
+  throw new Error("bad apply op "+op);
+}
+
+/* Build the same function under a different order (for sifting / comparison).
+   Rebuilds from the AST, so semantics are identical by construction. */
+function buildWithOrder(ast,order){
+  const m=new BDD(order);const root=m.build(ast);
+  return {manager:m,root,count:m.nodeCount(root)};
+}
+/* Sifting: for each variable, try every position, keep the best; repeat passes. */
+function sift(ast,order,maxPasses){
+  let cur=order.slice();
+  let best=buildWithOrder(ast,cur).count;
+  const history=[{order:cur.slice(),count:best}];
+  for(let pass=0;pass<(maxPasses||3);pass++){
+    let improved=false;
+    for(const v of cur.slice()){
+      let bestPos=cur.indexOf(v),bestCount=best;
+      for(let pos=0;pos<cur.length;pos++){
+        const trial=cur.filter(x=>x!==v);trial.splice(pos,0,v);
+        const c=buildWithOrder(ast,trial).count;
+        if(c<bestCount){bestCount=c;bestPos=pos;}
+      }
+      if(bestCount<best){
+        cur=cur.filter(x=>x!==v);cur.splice(bestPos,0,v);
+        best=bestCount;improved=true;
+        history.push({order:cur.slice(),count:best,moved:v});
+      }
+    }
+    if(!improved)break;
+  }
+  return {order:cur,count:best,history};
+}
+
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+const PRESETS={
+  pairs:{a:"(a & b) | (c & d) | (e & f)",b:"(b & a) | (d & c) | (f & e)",order:"a,c,e,b,d,f"},
+  majority:{a:"(a & b) | (a & c) | (b & c)",b:"(a & b) | (c & (a | b))",order:"a,b,c"},
+  mux:{a:"(s & a) | (!s & b)",b:"(s -> a) & (!s -> b)",order:"s,a,b"},
+  parity:{a:"a ^ b ^ c ^ d",b:"(a ^ b) ^ (c ^ d)",order:"a,b,c,d"},
+  adder:{a:"(a & b) | (cin & (a ^ b))",b:"(a & b) | (a & cin) | (b & cin)",order:"a,b,cin"}
+};
+const state={manager:null,rootA:null,rootB:null,order:[],astA:null};
+function parseOrder(str,needed){
+  let order=str.split(/[,\s]+/).filter(Boolean);
+  needed.forEach(v=>{if(!order.includes(v))order.push(v);});
+  order=order.filter((v,i)=>order.indexOf(v)===i);
+  return order;
+}
+function build(){
+  try{
+    const astA=parseExpr($("exprA").value),astB=parseExpr($("exprB").value);
+    const needed=new Set([...varsOf(astA),...varsOf(astB)]);
+    const order=parseOrder($("order").value,needed);
+    if(order.length>10)throw new Error("教學版限制最多 10 個變數");
+    const m=new BDD(order);
+    const rootA=m.build(astA),rootB=m.build(astB);
+    Object.assign(state,{manager:m,rootA,rootB,order,astA});
+    const equiv=rootA===rootB;
+    const ce=m.counterexample(rootA,rootB);
+    $("msg").innerHTML=equiv
+      ?'<span class="ok">A ≡ B 等價</span>：根節點 id 同為 '+rootA+'（正規形，O(1) 判定）。'
+      :'<span class="bad">A ≢ B 不等價</span>：反例 '+Object.entries(ce).map(([k,v])=>k+"="+v).join(", ")+' 使兩者不同。';
+    $("stats").innerHTML=
+      '<div class="stat">A 節點數 <b>'+m.nodeCount(rootA)+'</b></div>'+
+      '<div class="stat">B 節點數 <b>'+m.nodeCount(rootB)+'</b></div>'+
+      '<div class="stat">unique table 大小 <b>'+m.unique.size+'</b></div>'+
+      '<div class="stat">apply 呼叫 <b>'+m.applyCalls+'</b>（memo 命中 '+m.memoHits+'）</div>'+
+      '<div class="stat">A 滿足賦值 <b>'+m.satCount(rootA)+'</b> / '+Math.pow(2,order.length)+'</div>'+
+      '<div class="stat">順序 <b>'+order.join(" &lt; ")+'</b></div>';
+    renderNodes(m,rootA);renderTruth(astA,order);draw(m,rootA,order);
+  }catch(e){$("msg").innerHTML='<span class="bad">錯誤：'+e.message+'</span>';}
+}
+function renderNodes(m,root){
+  const ids=[...m.reachable(root)].sort((x,y)=>x-y);
+  $("nodes").querySelector("tbody").innerHTML=ids.map(id=>{
+    const n=m.nodes[id];
+    return "<tr><td>"+id+"</td><td>"+(id<=1?("終端 "+id):n.var)+"</td><td>"+(id<=1?"—":n.low)+"</td><td>"+(id<=1?"—":n.high)+"</td></tr>";
+  }).join("");
+}
+function renderTruth(ast,order){
+  const vars=order.filter(v=>varsOf(ast).has(v));
+  $("tt").querySelector("thead").innerHTML="<tr>"+vars.map(v=>"<th>"+v+"</th>").join("")+"<th>A</th></tr>";
+  let rows="";
+  for(let i=0;i<Math.pow(2,vars.length);i++){
+    const env={};vars.forEach((v,j)=>env[v]=(i>>(vars.length-1-j))&1);
+    rows+="<tr>"+vars.map(v=>"<td>"+env[v]+"</td>").join("")+"<td>"+evalAst(ast,env)+"</td></tr>";
+  }
+  $("tt").querySelector("tbody").innerHTML=rows;
+}
+function draw(m,root,order){
+  const cv=$("cv");if(!cv)return;
+  const ctx=cv.getContext&&cv.getContext("2d");if(!ctx)return;
+  const W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  const ids=[...m.reachable(root)];
+  const byLevel=new Map();
+  ids.forEach(id=>{const lv=id<=1?order.length:m.level[m.nodes[id].var];
+    if(!byLevel.has(lv))byLevel.set(lv,[]);byLevel.get(lv).push(id);});
+  const pos={};
+  byLevel.forEach((list,lv)=>{list.sort((a,b)=>a-b).forEach((id,i)=>{
+    pos[id]={x:W*(i+1)/(list.length+1),y:44+lv*((H-90)/Math.max(1,order.length))};});});
+  ctx.font="14px system-ui";ctx.textAlign="center";
+  ids.forEach(id=>{if(id<=1)return;const n=m.nodes[id];
+    [[n.low,true],[n.high,false]].forEach(([to,dashed])=>{
+      ctx.beginPath();ctx.setLineDash(dashed?[5,4]:[]);
+      ctx.strokeStyle=dashed?"#7d90b5":"#ffb454";ctx.lineWidth=1.6;
+      ctx.moveTo(pos[id].x,pos[id].y+14);ctx.lineTo(pos[to].x,pos[to].y-14);ctx.stroke();});});
+  ctx.setLineDash([]);
+  ids.forEach(id=>{const p=pos[id];
+    ctx.beginPath();
+    if(id<=1){ctx.rect(p.x-15,p.y-14,30,28);ctx.fillStyle=id?"#1d4d2e":"#4d1d1d";}
+    else{ctx.arc(p.x,p.y,16,0,7);ctx.fillStyle="#263350";}
+    ctx.fill();ctx.strokeStyle="#57c7ff";ctx.stroke();
+    ctx.fillStyle="#e8edf7";ctx.fillText(id<=1?String(id):m.nodes[id].var,p.x,p.y+5);});
+}
+$("preset").addEventListener("change",()=>{
+  const p=PRESETS[$("preset").value];if(!p)return;
+  $("exprA").value=p.a;$("exprB").value=p.b;$("order").value=p.order;build();
+});
+$("build").addEventListener("click",build);
+$("sift").addEventListener("click",()=>{
+  try{
+    const astA=parseExpr($("exprA").value);
+    const order=parseOrder($("order").value,varsOf(astA));
+    const before=buildWithOrder(astA,order).count;
+    const r=sift(astA,order);
+    $("order").value=r.order.join(",");
+    build();
+    $("msg").innerHTML+=" Sifting："+before+" → <b>"+r.count+"</b> 個節點，順序 "+r.order.join(" < ")+"（"+r.history.length+" 步紀錄，局部最佳）。";
+  }catch(e){$("msg").innerHTML='<span class="bad">錯誤：'+e.message+'</span>';}
+});
+$("shuffle").addEventListener("click",()=>{
+  const o=$("order").value.split(/[,\s]+/).filter(Boolean);
+  for(let i=o.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[o[i],o[j]]=[o[j],o[i]];}
+  $("order").value=o.join(",");build();
+});
+build();
+window.__app={BDD,parseExpr,evalAst,varsOf,buildWithOrder,sift,applyOp,state,build,PRESETS};
+</script>
+</body>
+</html>
